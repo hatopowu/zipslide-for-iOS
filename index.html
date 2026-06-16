@@ -172,9 +172,11 @@
 
   var IMG_RE = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;
 
-  var slides = [];      // { url, name }
+  var slides = [];      // { name, entry } ← entry は JSZip のファイル参照（遅延展開）
   var order = [];       // 表示順（index の配列）
   var pos = 0;          // order 内の現在位置
+  var urlCache = {};    // slideIndex -> objectURL（現在地付近のみ保持して省メモリ）
+  var showToken = 0;    // 非同期表示の競合ガード
   var playing = false;
   var loop = true;
   var shuffle = false;
@@ -195,7 +197,7 @@
     $("loading").style.display = "flex";
 
     // 既存を破棄
-    slides.forEach(function (s) { URL.revokeObjectURL(s.url); });
+    clearCache();
     slides = [];
 
     var files = Array.prototype.slice.call(fileList);
@@ -203,7 +205,7 @@
 
     for (var f = 0; f < files.length; f++) {
       var file = files[f];
-      $("loadTxt").textContent = "展開中 " + (f + 1) + "/" + files.length + " : " + file.name;
+      $("loadTxt").textContent = "読み込み中 " + (f + 1) + "/" + files.length + " : " + file.name;
       try {
         var zip = await JSZip.loadAsync(file);
         var names = [];
@@ -214,8 +216,8 @@
         });
         names.sort(naturalCmp);
         for (var i = 0; i < names.length; i++) {
-          var blob = await zip.file(names[i]).async("blob");
-          slides.push({ url: URL.createObjectURL(blob), name: names[i] });
+          // ここでは展開しない。表示時に必要な画像だけ取り出す（省メモリ＝大きいzip対策）
+          slides.push({ name: names[i], entry: zip.file(names[i]) });
         }
       } catch (e) {
         console.error(e);
@@ -249,12 +251,46 @@
   }
 
   // ---- 表示 ----
+  // 表示中の前後だけ展開して保持。遠い画像は解放する
+  function getURL(idx) {
+    if (urlCache[idx]) return Promise.resolve(urlCache[idx]);
+    return slides[idx].entry.async("blob").then(function (blob) {
+      urlCache[idx] = URL.createObjectURL(blob);
+      return urlCache[idx];
+    });
+  }
+  function evict(keep) {
+    Object.keys(urlCache).forEach(function (k) {
+      if (keep.indexOf(parseInt(k, 10)) < 0) {
+        URL.revokeObjectURL(urlCache[k]);
+        delete urlCache[k];
+      }
+    });
+  }
+  function clearCache() {
+    Object.keys(urlCache).forEach(function (k) { URL.revokeObjectURL(urlCache[k]); });
+    urlCache = {};
+  }
+
   function show() {
-    var s = slides[order[pos]];
-    pic.src = s.url;
+    if (!order.length) return;
+    var token = ++showToken;
+    var idx = order[pos];
     info.textContent = (pos + 1) + " / " + order.length;
     syncSeek();
     flashInfo();
+    getURL(idx).then(function (url) {
+      if (token !== showToken) return;   // 別の表示が始まっていれば破棄
+      pic.src = url;
+      // 前後を先読み＋それ以外は解放（メモリは数枚分だけ）
+      var keep = [idx];
+      var ni = (pos + 1 < order.length) ? order[pos + 1] : (loop ? order[0] : -1);
+      var pi = (pos - 1 >= 0) ? order[pos - 1] : (loop ? order[order.length - 1] : -1);
+      if (ni >= 0) keep.push(ni);
+      if (pi >= 0) keep.push(pi);
+      evict(keep);
+      if (ni >= 0) getURL(ni);   // 次を先読み
+    }).catch(function (e) { console.error(e); });
   }
 
   function syncSeek() {
