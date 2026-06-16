@@ -77,6 +77,28 @@
     text-shadow: 0 1px 3px #000; transition: opacity .25s; pointer-events: none;
   }
   #info.hidden { opacity: 0; }
+  /* 設定パネル */
+  #settings {
+    position: fixed; inset: 0; z-index: 35;
+    display: flex; align-items: flex-end; justify-content: center;
+    background: rgba(0,0,0,.5);
+  }
+  #settings.hidden { display: none; }
+  #settings .panel {
+    width: 100%; max-width: 520px;
+    background: #181818; border-radius: 18px 18px 0 0;
+    padding: 22px 22px calc(22px + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 18px;
+  }
+  .set-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; font-size: 16px;
+  }
+  .set-row.col { flex-direction: column; align-items: stretch; gap: 12px; }
+  .set-row.col input { width: 100%; }
+  .set-row b { color: #6aa6ff; }
+  #settings .btn { align-self: center; margin-top: 4px; }
+
   #loading {
     position: fixed; inset: 0; z-index: 40; display: none;
     align-items: center; justify-content: center; flex-direction: column; gap: 16px;
@@ -112,18 +134,34 @@
 
 <div id="ctrl">
   <div class="slider">
-    <label id="spdLbl">3.0 秒</label>
-    <input type="range" id="speed" min="5" max="150" value="30">
+    <input type="range" id="seek" min="0" max="0" value="0" step="1">
+    <label id="seekLbl">0 / 0</label>
   </div>
   <div class="row">
-    <button class="ic on" id="loopBtn" title="ループ">🔁</button>
     <button class="ic" id="prevBtn">⏮</button>
     <button class="ic big" id="playBtn">⏸</button>
     <button class="ic" id="nextBtn">⏭</button>
-    <button class="ic" id="shufBtn" title="シャッフル">🔀</button>
-  </div>
-  <div class="row">
+    <button class="ic" id="gearBtn" title="設定">⚙</button>
     <button class="ic" id="newBtn" title="別のzipを開く">📂</button>
+  </div>
+</div>
+
+<!-- 設定パネル -->
+<div id="settings" class="hidden">
+  <div class="panel">
+    <div class="set-row">
+      <span>ループ</span>
+      <button class="ic on" id="loopBtn" title="ループ">🔁</button>
+    </div>
+    <div class="set-row">
+      <span>シャッフル</span>
+      <button class="ic" id="shufBtn" title="シャッフル">🔀</button>
+    </div>
+    <div class="set-row col">
+      <span>自動切り替え：<b id="spdLbl">3.0 秒</b></span>
+      <input type="range" id="speed" min="5" max="150" value="30" step="1">
+    </div>
+    <button class="btn" id="setClose">閉じる</button>
   </div>
 </div>
 
@@ -197,7 +235,7 @@
     pic.style.display = "block";
     ctrl.style.display = "flex";
     show();
-    play();
+    pause();   // 初期は自動再生オフ（▶で開始）
   }
 
   function buildOrder() {
@@ -215,7 +253,15 @@
     var s = slides[order[pos]];
     pic.src = s.url;
     info.textContent = (pos + 1) + " / " + order.length;
+    syncSeek();
     flashInfo();
+  }
+
+  function syncSeek() {
+    var seek = $("seek");
+    seek.max = Math.max(0, order.length - 1);
+    seek.value = pos;
+    $("seekLbl").textContent = (pos + 1) + " / " + order.length;
   }
 
   var infoTimer = null;
@@ -310,6 +356,20 @@
   $("speed").oninput = function () {
     $("spdLbl").textContent = ($("speed").value / 10).toFixed(1) + " 秒";
     if (playing) restartTimer();
+  };
+
+  // シークバー（位置スクラブ）
+  $("seek").oninput = function () {
+    pos = parseInt($("seek").value, 10) || 0;
+    show();
+    if (playing) restartTimer();
+  };
+
+  // 設定パネル（⚙）
+  $("gearBtn").onclick = function () { $("settings").classList.remove("hidden"); };
+  $("setClose").onclick = function () { $("settings").classList.add("hidden"); };
+  $("settings").onclick = function (e) {
+    if (e.target === $("settings")) $("settings").classList.add("hidden");
   };
 
   // タップ領域
