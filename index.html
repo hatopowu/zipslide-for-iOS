@@ -165,14 +165,14 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zip.js/zip.js@2.7.45/dist/zip.min.js"></script>
 <script>
 (function () {
   "use strict";
 
   var IMG_RE = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;
 
-  var slides = [];      // { name, entry } ← entry は JSZip のファイル参照（遅延展開）
+  var slides = [];      // { name, entry } ← entry は zip.js のエントリ（遅延展開）
   var order = [];       // 表示順（index の配列）
   var pos = 0;          // order 内の現在位置
   var urlCache = {};    // slideIndex -> objectURL（現在地付近のみ保持して省メモリ）
@@ -205,19 +205,22 @@
 
     for (var f = 0; f < files.length; f++) {
       var file = files[f];
-      $("loadTxt").textContent = "読み込み中 " + (f + 1) + "/" + files.length + " : " + file.name;
+      $("loadTxt").textContent = "目次を読み込み中 " + (f + 1) + "/" + files.length + " : " + file.name;
       try {
-        var zip = await JSZip.loadAsync(file);
-        var names = [];
-        zip.forEach(function (path, entry) {
-          if (!entry.dir && IMG_RE.test(path) && !/(^|\/)__MACOSX\//.test(path)) {
-            names.push(path);
+        // BlobReader = zip 全体を一括ロードせず、必要な範囲だけ読む（大きいzip/SMB対策）
+        var reader = new zip.ZipReader(new zip.BlobReader(file));
+        var entries = await reader.getEntries();   // 末尾の目次だけ読む＝ほぼ一瞬
+        var imgs = [];
+        for (var i = 0; i < entries.length; i++) {
+          var en = entries[i];
+          if (!en.directory && IMG_RE.test(en.filename) && !/(^|\/)__MACOSX\//.test(en.filename)) {
+            imgs.push(en);
           }
-        });
-        names.sort(naturalCmp);
-        for (var i = 0; i < names.length; i++) {
-          // ここでは展開しない。表示時に必要な画像だけ取り出す（省メモリ＝大きいzip対策）
-          slides.push({ name: names[i], entry: zip.file(names[i]) });
+        }
+        imgs.sort(function (a, b) { return naturalCmp(a.filename, b.filename); });
+        for (var j = 0; j < imgs.length; j++) {
+          // ここでは展開しない。表示時にその画像のバイト範囲だけ取り出す
+          slides.push({ name: imgs[j].filename, entry: imgs[j] });
         }
       } catch (e) {
         console.error(e);
@@ -254,7 +257,7 @@
   // 表示中の前後だけ展開して保持。遠い画像は解放する
   function getURL(idx) {
     if (urlCache[idx]) return Promise.resolve(urlCache[idx]);
-    return slides[idx].entry.async("blob").then(function (blob) {
+    return slides[idx].entry.getData(new zip.BlobWriter()).then(function (blob) {
       urlCache[idx] = URL.createObjectURL(blob);
       return urlCache[idx];
     });
@@ -289,7 +292,7 @@
       if (ni >= 0) keep.push(ni);
       if (pi >= 0) keep.push(pi);
       evict(keep);
-      if (ni >= 0) getURL(ni);   // 次を先読み
+      if (ni >= 0) getURL(ni).catch(function () {});   // 次を先読み（失敗は無視）
     }).catch(function (e) { console.error(e); });
   }
 
